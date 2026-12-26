@@ -53,8 +53,36 @@ pub const fn encode_child_index_path(position: &IVec3) -> u32 {
 #[macro_export]
 macro_rules! encode_child_index_path_macro {
     ($position:expr) => {{
-        let pos = $position;
-        $crate::utils::common::encode_child_index_path(&glam::IVec3::new(pos.x, pos.y, pos.z))
+        const MASK_10_BITS: u32 = 0x000003FF; // Mask for lower 10 bits
+        const MASK_1: u32 = 0x30000FF;
+        const MASK_2: u32 = 0x300F00F;
+        const MASK_3: u32 = 0x30C30C3;
+        const MASK_4: u32 = 0x9249249;
+
+        let x = ($position.x as u32) & MASK_10_BITS;
+        let y = ($position.y as u32) & MASK_10_BITS;
+        let z = ($position.z as u32) & MASK_10_BITS;
+
+        // Split x bits using magic shifts and masks
+        let x = (x | (x << 16)) & MASK_1;
+        let x = (x | (x << 8)) & MASK_2;
+        let x = (x | (x << 4)) & MASK_3;
+        let x = (x | (x << 2)) & MASK_4;
+
+        // Split y bits
+        let y = (y | (y << 16)) & MASK_1;
+        let y = (y | (y << 8)) & MASK_2;
+        let y = (y | (y << 4)) & MASK_3;
+        let y = (y | (y << 2)) & MASK_4;
+
+        // Split z bits
+        let z = (z | (z << 16)) & MASK_1;
+        let z = (z | (z << 8)) & MASK_2;
+        let z = (z | (z << 4)) & MASK_3;
+        let z = (z | (z << 2)) & MASK_4;
+
+        // Combine results - x at positions 3n, y at 3n+1, z at 3n+2
+        x | (y << 1) | (z << 2)
     }};
 }
 
