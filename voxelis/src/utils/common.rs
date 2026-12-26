@@ -20,73 +20,41 @@ pub const fn child_index2(position: &IVec3, current: usize, max: usize) -> usize
         | (((position.z as usize >> shift) & 1) << 2)
 }
 
+const fn expand_10_bits(v: u32) -> u32 {
+    let x = v & 0x0000_03FF;
+    let x = (x | (x << 16)) & 0x0300_00FF;
+    let x = (x | (x << 8)) & 0x0300_F00F;
+    let x = (x | (x << 4)) & 0x030C_30C3;
+    (x | (x << 2)) & 0x0924_9249
+}
+
+const MORTON_EXPAND_10BIT: [u32; 1024] = {
+    let mut table = [0u32; 1024];
+    let mut i = 0;
+    while i < 1024 {
+        table[i] = expand_10_bits(i as u32);
+        i += 1;
+    }
+    table
+};
+
 #[inline(always)]
 pub const fn encode_child_index_path(position: &IVec3) -> u32 {
-    const MASK_10_BITS: u32 = 0x000003FF; // Mask for lower 10 bits
-    const MASK_1: u32 = 0x30000FF;
-    const MASK_2: u32 = 0x300F00F;
-    const MASK_3: u32 = 0x30C30C3;
-    const MASK_4: u32 = 0x9249249;
+    const MASK_10_BITS: u32 = 0x0000_03FF;
 
-    let x = (position.x as u32) & MASK_10_BITS;
-    let y = (position.y as u32) & MASK_10_BITS;
-    let z = (position.z as u32) & MASK_10_BITS;
-
-    // Split x bits using magic shifts and masks
-    let x = (x | (x << 16)) & MASK_1;
-    let x = (x | (x << 8)) & MASK_2;
-    let x = (x | (x << 4)) & MASK_3;
-    let x = (x | (x << 2)) & MASK_4;
-
-    // Split y bits
-    let y = (y | (y << 16)) & MASK_1;
-    let y = (y | (y << 8)) & MASK_2;
-    let y = (y | (y << 4)) & MASK_3;
-    let y = (y | (y << 2)) & MASK_4;
-
-    // Split z bits
-    let z = (z | (z << 16)) & MASK_1;
-    let z = (z | (z << 8)) & MASK_2;
-    let z = (z | (z << 4)) & MASK_3;
-    let z = (z | (z << 2)) & MASK_4;
+    let x = ((position.x as u32) & MASK_10_BITS) as usize;
+    let y = ((position.y as u32) & MASK_10_BITS) as usize;
+    let z = ((position.z as u32) & MASK_10_BITS) as usize;
 
     // Combine results - x at positions 3n, y at 3n+1, z at 3n+2
-    x | (y << 1) | (z << 2)
+    MORTON_EXPAND_10BIT[x] | (MORTON_EXPAND_10BIT[y] << 1) | (MORTON_EXPAND_10BIT[z] << 2)
 }
 
 #[macro_export]
 macro_rules! encode_child_index_path_macro {
     ($position:expr) => {{
-        const MASK_10_BITS: u32 = 0x000003FF; // Mask for lower 10 bits
-        const MASK_1: u32 = 0x30000FF;
-        const MASK_2: u32 = 0x300F00F;
-        const MASK_3: u32 = 0x30C30C3;
-        const MASK_4: u32 = 0x9249249;
-
-        let x = ($position.x as u32) & MASK_10_BITS;
-        let y = ($position.y as u32) & MASK_10_BITS;
-        let z = ($position.z as u32) & MASK_10_BITS;
-
-        // Split x bits using magic shifts and masks
-        let x = (x | (x << 16)) & MASK_1;
-        let x = (x | (x << 8)) & MASK_2;
-        let x = (x | (x << 4)) & MASK_3;
-        let x = (x | (x << 2)) & MASK_4;
-
-        // Split y bits
-        let y = (y | (y << 16)) & MASK_1;
-        let y = (y | (y << 8)) & MASK_2;
-        let y = (y | (y << 4)) & MASK_3;
-        let y = (y | (y << 2)) & MASK_4;
-
-        // Split z bits
-        let z = (z | (z << 16)) & MASK_1;
-        let z = (z | (z << 8)) & MASK_2;
-        let z = (z | (z << 4)) & MASK_3;
-        let z = (z | (z << 2)) & MASK_4;
-
-        // Combine results - x at positions 3n, y at 3n+1, z at 3n+2
-        x | (y << 1) | (z << 2)
+        let pos = $position;
+        $crate::utils::common::encode_child_index_path(&glam::IVec3::new(pos.x, pos.y, pos.z))
     }};
 }
 
@@ -328,6 +296,88 @@ fn collect_stats<T: VoxelTrait>(
                     collect_stats(interner, *child, depth + 1, stats);
                 }
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn reference_encode_child_index_path(position: &IVec3) -> u32 {
+        const MASK_10_BITS: u32 = 0x0000_03FF;
+        const MASK_1: u32 = 0x30000FF;
+        const MASK_2: u32 = 0x300F00F;
+        const MASK_3: u32 = 0x30C30C3;
+        const MASK_4: u32 = 0x9249249;
+
+        let x = (position.x as u32) & MASK_10_BITS;
+        let y = (position.y as u32) & MASK_10_BITS;
+        let z = (position.z as u32) & MASK_10_BITS;
+
+        let x = (x | (x << 16)) & MASK_1;
+        let x = (x | (x << 8)) & MASK_2;
+        let x = (x | (x << 4)) & MASK_3;
+        let x = (x | (x << 2)) & MASK_4;
+
+        let y = (y | (y << 16)) & MASK_1;
+        let y = (y | (y << 8)) & MASK_2;
+        let y = (y | (y << 4)) & MASK_3;
+        let y = (y | (y << 2)) & MASK_4;
+
+        let z = (z | (z << 16)) & MASK_1;
+        let z = (z | (z << 8)) & MASK_2;
+        let z = (z | (z << 4)) & MASK_3;
+        let z = (z | (z << 2)) & MASK_4;
+
+        x | (y << 1) | (z << 2)
+    }
+
+    #[test]
+    fn test_encode_child_index_path_parity() {
+        for v in 0..1024i32 {
+            let px = IVec3::new(v, 0, 0);
+            let py = IVec3::new(0, v, 0);
+            let pz = IVec3::new(0, 0, v);
+            assert_eq!(
+                encode_child_index_path(&px),
+                reference_encode_child_index_path(&px)
+            );
+            assert_eq!(
+                encode_child_index_path(&py),
+                reference_encode_child_index_path(&py)
+            );
+            assert_eq!(
+                encode_child_index_path(&pz),
+                reference_encode_child_index_path(&pz)
+            );
+            assert_eq!(
+                encode_child_index_path_macro!(px),
+                reference_encode_child_index_path(&px)
+            );
+        }
+
+        for i in 0..1024i32 {
+            let p = IVec3::new(i, (i * 37 + 13) & 0x3FF, (i * 193 + 7) & 0x3FF);
+            assert_eq!(
+                encode_child_index_path(&p),
+                reference_encode_child_index_path(&p)
+            );
+            assert_eq!(
+                encode_child_index_path_macro!(&p),
+                reference_encode_child_index_path(&p)
+            );
+        }
+
+        for p in [
+            IVec3::new(-1, -1, -1),
+            IVec3::new(1024, 2049, -513),
+            IVec3::new(i32::MIN, i32::MAX, 0),
+        ] {
+            assert_eq!(
+                encode_child_index_path(&p),
+                reference_encode_child_index_path(&p)
+            );
         }
     }
 }
